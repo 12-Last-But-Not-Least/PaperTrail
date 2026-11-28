@@ -20,6 +20,8 @@ export const localBookmarkBackend: BookmarkBackend = {
 export type BookmarksStatus = 'signed-out' | 'loading' | 'ready' | 'error'
 
 interface BookmarksValue {
+  /** The signed-in DID. UI state such as error messages should reset when it changes. */
+  account: string | null
   status: BookmarksStatus
   /** Why loading failed, for `bookmarkErrorMessage`. `null` unless `status` is `error`. */
   loadError: unknown
@@ -48,6 +50,7 @@ const signedOut = async () => { throw new Error('Sign in to manage bookmarks') }
 
 /** Without a provider, the bookmark UI renders as signed out. */
 const BookmarksContext = createContext<BookmarksValue>({
+  account: null,
   status: 'signed-out',
   loadError: null,
   papers: [],
@@ -185,7 +188,17 @@ export function BookmarksProvider({
       setBrowserPapers((current) => current.filter((paper) => paper.id !== id))
     }
 
+    /** Rethrows a failure only while this account is active, so a new account never sees an old account's error. */
+    async function forCurrentAccount(operation: () => Promise<void>) {
+      try {
+        await operation()
+      } catch (error) {
+        if (isCurrent()) throw error
+      }
+    }
+
     return {
+      account: accountDid,
       status,
       loadError,
       papers,
@@ -194,20 +207,22 @@ export function BookmarksProvider({
       isPending: (id) => pending.has(id),
       async savePaper(paper) {
         if (!ready) return signedOut()
-        await track(paper.id, async () => {
-          await ready.savePaper(paper)
-          // The account copy now exists, so a leftover browser copy is redundant. Keep it if cleanup fails.
-          if (browser && browserPapers.some((local) => local.id === paper.id)) {
-            await browser.remove(paper.id).then(() => { if (isCurrent()) dropBrowserPaper(paper.id) }, () => {})
-          }
-        }, isCurrent)
-        if (isCurrent()) addPaper(paper)
+        await forCurrentAccount(async () => {
+          await track(paper.id, async () => {
+            await ready.savePaper(paper)
+            // The account copy now exists, so a leftover browser copy is redundant. Keep it if cleanup fails.
+            if (browser && browserPapers.some((local) => local.id === paper.id)) {
+              await browser.remove(paper.id).then(() => { if (isCurrent()) dropBrowserPaper(paper.id) }, () => {})
+            }
+          }, isCurrent)
+          if (isCurrent()) addPaper(paper)
+        })
       },
       async removePaper(id) {
         if (!ready) return signedOut()
         const inAccount = accountIds.has(id)
         const inBrowser = browser !== null && browserPapers.some((local) => local.id === id)
-        await track(id, async () => {
+        await forCurrentAccount(() => track(id, async () => {
           // Update each list as soon as its own deletion succeeds, so a failure in one can't hide the other.
           if (inAccount) {
             await ready.removeSavedPaper(id)
@@ -222,7 +237,7 @@ export function BookmarksProvider({
             }
             if (isCurrent()) dropBrowserPaper(id)
           }
-        }, isCurrent)
+        }, isCurrent))
       },
       reload: () => {
         if (storageError) setCreationRetryKey((key) => key + 1)
@@ -234,36 +249,40 @@ export function BookmarksProvider({
       async uploadBrowserBookmarks() {
         if (!ready || !browser || uploading) return signedOut()
         setUploading(true)
-        try {
-          // Oldest first, so the newest browser bookmark gets the newest timestamp.
-          for (const paper of [...browserOnly].reverse()) {
-            // Stop if the account changed; this loop's storage and source belong to the earlier account.
-            if (!isCurrent()) return
-            // Skip papers the user removed while earlier ones uploaded, so they aren't published anyway.
-            const stillInBrowser = (await browser.list()).some((local) => local.id === paper.id)
-            if (!isCurrent()) return
-            if (!stillInBrowser) continue
-            // Pending disables this paper's Remove button while its save is in flight.
-            await track(paper.id, async () => {
-              await ready.savePaper(paper)
-              // Record the account copy first, so a failed cleanup can't make it look browser-only.
-              if (isCurrent()) addPaper(paper)
-              // Clear that account's browser copy even if the account changed. Keep it if cleanup fails;
-              // it's hidden because the paper is now on the account.
-              await browser.remove(paper.id).then(() => { if (isCurrent()) dropBrowserPaper(paper.id) }, () => {})
-            }, isCurrent)
+        await forCurrentAccount(async () => {
+          try {
+            // Oldest first, so the newest browser bookmark gets the newest timestamp.
+            for (const paper of [...browserOnly].reverse()) {
+              // Stop if the account changed; this loop's storage and source belong to the earlier account.
+              if (!isCurrent()) return
+              // Skip papers the user removed while earlier ones uploaded, so they aren't published anyway.
+              const stillInBrowser = (await browser.list()).some((local) => local.id === paper.id)
+              if (!isCurrent()) return
+              if (!stillInBrowser) continue
+              // Pending disables this paper's Remove button while its save is in flight.
+              await track(paper.id, async () => {
+                await ready.savePaper(paper)
+                // Record the account copy first, so a failed cleanup can't make it look browser-only.
+                if (isCurrent()) addPaper(paper)
+                // Clear that account's browser copy even if the account changed. Keep it if cleanup fails;
+                // it's hidden because the paper is now on the account.
+                await browser.remove(paper.id).then(() => { if (isCurrent()) dropBrowserPaper(paper.id) }, () => {})
+              }, isCurrent)
+            }
+          } finally {
+            if (isCurrent()) setUploading(false)
           }
-        } finally {
-          if (isCurrent()) setUploading(false)
-        }
+        })
       },
       async keepBrowserBookmarks() {
         if (!browser) return signedOut()
-        await browser.keepLocal()
-        if (isCurrent()) setKeptLocal(true)
+        await forCurrentAccount(async () => {
+          await browser.keepLocal()
+          if (isCurrent()) setKeptLocal(true)
+        })
       },
     }
-  }, [status, loadError, papers, pending, storage, browser, storageError, backend.isLocal, track, browserPapers, keptLocal, uploading])
+  }, [accountDid, status, loadError, papers, pending, storage, browser, storageError, backend.isLocal, track, browserPapers, keptLocal, uploading])
 
   return <BookmarksContext value={value}>{children}</BookmarksContext>
 }

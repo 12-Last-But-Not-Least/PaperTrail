@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { Paper } from '../../shared/paper'
 import { useBookmarks } from './BookmarksContext'
@@ -7,8 +7,9 @@ import './bookmarks.css'
 
 /** Discovery mounts this on the details page with the loaded paper. */
 export function BookmarkButton({ paper }: { paper: Paper }) {
-  const { status, loadError, isLocal, isSaved, isPending, savePaper, removePaper, reload } = useBookmarks()
+  const { account, status, loadError, isLocal, isSaved, isPending, savePaper, removePaper, reload } = useBookmarks()
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => setError(null), [account])
 
   if (status === 'signed-out') {
     return (

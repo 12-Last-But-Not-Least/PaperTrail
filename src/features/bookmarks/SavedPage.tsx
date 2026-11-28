@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { paperPath, type Paper } from '../../shared/paper'
 import { useBookmarks } from './BookmarksContext'
@@ -53,8 +53,9 @@ function SavedPaperList({ papers, onError }: { papers: Paper[]; onError: (messag
  * bookmarks are public; after the user keeps them private, they stay listed with a way to upload later.
  */
 function BrowserBookmarks({ onRemoveError }: { onRemoveError: (message: string | null) => void }) {
-  const { browserPapers, keptLocal, uploading, uploadBrowserBookmarks, keepBrowserBookmarks } = useBookmarks()
+  const { account, browserPapers, keptLocal, uploading, uploadBrowserBookmarks, keepBrowserBookmarks } = useBookmarks()
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => setError(null), [account])
   if (!browserPapers.length) return null
 
   const one = browserPapers.length === 1
@@ -110,9 +111,11 @@ function BrowserBookmarks({ onRemoveError }: { onRemoveError: (message: string |
 }
 
 export function SavedPage() {
-  const { status, loadError, papers, browserPapers, isLocal, reload } = useBookmarks()
+  const { account, status, loadError, papers, browserPapers, isLocal, reload } = useBookmarks()
   // Shown above both lists, since a failed removal can move a paper from one list to the other.
   const [removeError, setRemoveError] = useState<string | null>(null)
+  // The page stays mounted across sign-in changes, so drop the previous account's message.
+  useEffect(() => setRemoveError(null), [account])
 
   return (
     <>

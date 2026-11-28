@@ -277,3 +277,64 @@ test('a failed browser cleanup after removing an account bookmark shows the left
   expect(screen.queryByRole('link', { name: 'Older local paper' })).toBeNull()
   expect(screen.getByText(/haven’t bookmarked any papers yet/)).toBeTruthy()
 })
+
+/** Account A has one browser bookmark whose removal the test controls; account B is empty. */
+function twoAccounts() {
+  const local = [older]
+  let finishRemove: (failed: boolean) => void = () => {}
+  let holdRemove = false
+  const first: BrowserBookmarkSource = {
+    async list() { return [...local] },
+    async isKeptLocal() { return true },
+    async keepLocal() {},
+    remove: () => new Promise<void>((resolve, reject) => {
+      const settle = (failed: boolean) => (failed ? reject(new Error('QuotaExceededError')) : resolve())
+      if (holdRemove) finishRemove = settle
+      else settle(true)
+    }),
+  }
+  const empty = accountBackend()
+  const backend: BookmarkBackend = {
+    isLocal: false,
+    create: (account) => (account === did ? accountBackend().backend.create(account) : empty.backend.create(account)),
+    browserBookmarks: (account) => (account === did ? first : empty.backend.browserBookmarks!(account)),
+  }
+  const page = (account: string) => (
+    <MemoryRouter>
+      <BookmarksProvider accountDid={account} backend={backend}><SavedPage /></BookmarksProvider>
+    </MemoryRouter>
+  )
+  return { page, holdRemoves: () => { holdRemove = true }, failHeldRemove: () => finishRemove(true) }
+}
+
+test('an error shown for one account is cleared when the account changes', async () => {
+  const user = userEvent.setup()
+  const { page } = twoAccounts()
+  const view = render(page(did))
+
+  await user.click(await screen.findByRole('button', { name: 'Remove “Older local paper” from saved papers' }))
+  expect((await screen.findByRole('alert')).textContent).toContain('Older local paper')
+
+  view.rerender(page('did:plc:secondaccount'))
+  await screen.findByText(/haven’t bookmarked any papers yet/)
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a failure that finishes after the account changes is not shown to the new account', async () => {
+  const user = userEvent.setup()
+  const { page, holdRemoves, failHeldRemove } = twoAccounts()
+  holdRemoves()
+  const view = render(page(did))
+
+  await user.click(await screen.findByRole('button', { name: 'Remove “Older local paper” from saved papers' }))
+  await screen.findByText('Removing…')
+
+  view.rerender(page('did:plc:secondaccount'))
+  await screen.findByText(/haven’t bookmarked any papers yet/)
+  failHeldRemove()
+
+  // Give the rejected removal time to settle before checking nothing was shown.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/Older local paper/)).toBeNull()
+})
