@@ -20,6 +20,8 @@ const newer = makePaper({ id: 'W2', title: 'Newer local paper' })
 
 /** Account storage plus browser bookmarks, mirroring the signed-in PDS backend. */
 function accountBackend(options: {
+  /** Bookmarks already on the account. */
+  accountPapers?: Paper[]
   local?: Paper[]
   keptLocal?: boolean
   failSaveOf?: PaperId
@@ -28,8 +30,9 @@ function accountBackend(options: {
   holdSaves?: boolean
   failBrowserRemove?: boolean
 } = {}) {
-  const account: Paper[] = []
+  const account = [...(options.accountPapers ?? [])]
   const local = [...(options.local ?? [])]
+  let failBrowserRemove = options.failBrowserRemove ?? false
   let keptLocal = options.keptLocal ?? false
   const held: (() => void)[] = []
   const storage: BookmarkStorage = {
@@ -45,14 +48,14 @@ function accountBackend(options: {
   const source: BrowserBookmarkSource = {
     async list() { return [...local] },
     async remove(id) {
-      if (options.failBrowserRemove) throw new Error('QuotaExceededError')
+      if (failBrowserRemove) throw new Error('QuotaExceededError')
       local.splice(local.findIndex((paper) => paper.id === id) >>> 0, 1)
     },
     async isKeptLocal() { return keptLocal },
     async keepLocal() { keptLocal = true },
   }
   const backend: BookmarkBackend = { isLocal: false, create: () => storage, browserBookmarks: () => source }
-  return { backend, account, local, isKeptLocal: () => keptLocal, releaseSave: () => held.shift()?.(), heldSaves: () => held.length }
+  return { backend, account, local, isKeptLocal: () => keptLocal, releaseSave: () => held.shift()?.(), heldSaves: () => held.length, setFailBrowserRemove: (fail: boolean) => { failBrowserRemove = fail } }
 }
 
 function renderWith(ui: ReactNode, backend: BookmarkBackend) {
@@ -246,4 +249,31 @@ test('a failed browser cleanup still shows the uploaded bookmark on the account'
   expect(local).toEqual([newer, older])
   expect(screen.queryByRole('heading', { name: 'Bookmarks in this browser' })).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a failed browser cleanup after removing an account bookmark shows the leftover copy, and removing it retries', async () => {
+  const user = userEvent.setup()
+  const { backend, account, local, setFailBrowserRemove } = accountBackend({
+    accountPapers: [older], local: [older], keptLocal: true, failBrowserRemove: true,
+  })
+  renderWith(<SavedPage />, backend)
+
+  expect(await screen.findByText('1 saved paper')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Bookmarks in this browser' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Remove “Older local paper” from saved papers' }))
+
+  // The account record is gone, so the page stops counting it and shows the browser copy instead.
+  expect((await screen.findByRole('alert')).textContent).toContain('copy saved in this browser couldn’t be deleted')
+  expect(account).toEqual([])
+  expect(screen.queryByText('1 saved paper')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Bookmarks in this browser' })).toBeTruthy()
+  expect(local).toEqual([older])
+
+  setFailBrowserRemove(false)
+  await user.click(screen.getByRole('button', { name: 'Remove “Older local paper” from saved papers' }))
+
+  await waitFor(() => expect(local).toEqual([]))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Older local paper' })).toBeNull()
+  expect(screen.getByText(/haven’t bookmarked any papers yet/)).toBeTruthy()
 })

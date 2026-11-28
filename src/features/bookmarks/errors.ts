@@ -1,7 +1,18 @@
 import { PdsError } from '../repository/client.ts'
 
+/** The account bookmark was deleted, but its copy in this browser could not be. */
+export class BrowserCleanupError extends Error {
+  constructor() {
+    super('Removed from the account, but the browser copy could not be deleted.')
+    this.name = 'BrowserCleanupError'
+  }
+}
+
 /** Explains failures the user can act on; anything else gets the caller's fallback. */
 export function bookmarkErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof BrowserCleanupError) {
+    return 'Removed from your account, but the copy saved in this browser couldn’t be deleted. Try removing it again.'
+  }
   if (!(error instanceof PdsError)) return fallback
   switch (error.code) {
     case 'permission':

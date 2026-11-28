@@ -52,7 +52,7 @@ function SavedPaperList({ papers, onError }: { papers: Paper[]; onError: (messag
  * Lists bookmarks saved only in this browser. Asks once whether to upload them, because account
  * bookmarks are public; after the user keeps them private, they stay listed with a way to upload later.
  */
-function BrowserBookmarks() {
+function BrowserBookmarks({ onRemoveError }: { onRemoveError: (message: string | null) => void }) {
   const { browserPapers, keptLocal, uploading, uploadBrowserBookmarks, keepBrowserBookmarks } = useBookmarks()
   const [error, setError] = useState<string | null>(null)
   if (!browserPapers.length) return null
@@ -104,14 +104,15 @@ function BrowserBookmarks() {
         )}
       </div>
       {error ? <p className="bookmarks-error" role="alert">{error}</p> : null}
-      <SavedPaperList papers={browserPapers} onError={setError} />
+      <SavedPaperList papers={browserPapers} onError={onRemoveError} />
     </section>
   )
 }
 
 export function SavedPage() {
   const { status, loadError, papers, browserPapers, isLocal, reload } = useBookmarks()
-  const [error, setError] = useState<string | null>(null)
+  // Shown above both lists, since a failed removal can move a paper from one list to the other.
+  const [removeError, setRemoveError] = useState<string | null>(null)
 
   return (
     <>
@@ -128,7 +129,8 @@ export function SavedPage() {
         </p>
       ) : (
         <>
-          <BrowserBookmarks />
+          {removeError ? <p className="bookmarks-error" role="alert">{removeError}</p> : null}
+          <BrowserBookmarks onRemoveError={setRemoveError} />
           {papers.length === 0 ? (
             browserPapers.length === 0
               ? <p>You haven’t bookmarked any papers yet. <Link to="/search">Explore papers →</Link></p>
@@ -136,8 +138,7 @@ export function SavedPage() {
           ) : (
             <>
               <p role="status">{papers.length === 1 ? '1 saved paper' : `${papers.length} saved papers`}</p>
-              {error ? <p className="bookmarks-error" role="alert">{error}</p> : null}
-              <SavedPaperList papers={papers} onError={setError} />
+              <SavedPaperList papers={papers} onError={setRemoveError} />
             </>
           )}
         </>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Paper, PaperId } from '../../shared/paper'
+import { BrowserCleanupError } from './errors'
 import { createLocalBookmarkStorage, type BrowserBookmarkSource } from './localBookmarks'
 import type { BookmarkStorage } from './storage'
 
@@ -207,12 +208,21 @@ export function BookmarksProvider({
         const inAccount = accountIds.has(id)
         const inBrowser = browser !== null && browserPapers.some((local) => local.id === id)
         await track(id, async () => {
-          if (inAccount) await ready.removeSavedPaper(id)
-          if (inBrowser) await browser.remove(id)
+          // Update each list as soon as its own deletion succeeds, so a failure in one can't hide the other.
+          if (inAccount) {
+            await ready.removeSavedPaper(id)
+            if (isCurrent()) setPapers((current) => current.filter((saved) => saved.id !== id))
+          }
+          if (inBrowser) {
+            try {
+              await browser.remove(id)
+            } catch (error) {
+              // The leftover copy now shows as browser-only, where removing it again retries.
+              throw inAccount ? new BrowserCleanupError() : error
+            }
+            if (isCurrent()) dropBrowserPaper(id)
+          }
         }, isCurrent)
-        if (!isCurrent()) return
-        if (inAccount) setPapers((current) => current.filter((saved) => saved.id !== id))
-        if (inBrowser) dropBrowserPaper(id)
       },
       reload: () => {
         if (storageError) setCreationRetryKey((key) => key + 1)
