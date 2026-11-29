@@ -101,13 +101,15 @@ test('a failed like count can be retried without reloading the page', async ({ p
 
   await expect(page.getByText('Likes unavailable')).toBeVisible()
   await expect(likeButton(page)).toBeEnabled()
+  // The page may already have asked again on its own (e.g. when the session restored), so count from here.
+  const before = counts.requests()
   counts.recover()
   await countRetry(page).click()
 
   await expect(page.getByText('5 likes')).toBeVisible()
   await expect(countRetry(page)).toHaveCount(0)
   await expect(likeButton(page)).toBeEnabled()
-  expect(counts.requests()).toBeGreaterThanOrEqual(2)
+  expect(counts.requests()).toBe(before + 1)
 })
 
 test('the count stays unavailable and the retry is disabled while the retry is in flight', async ({ page }) => {
@@ -118,15 +120,19 @@ test('the count stays unavailable and the retry is disabled while the retry is i
   await page.goto('/papers/W123')
 
   await expect(page.getByText('Likes unavailable')).toBeVisible()
+  await expect(likeButton(page)).toBeEnabled()
+  const before = counts.requests()
   counts.recover()
   await countRetry(page).click()
 
   await expect(countRetry(page)).toBeDisabled()
   await expect(countRetry(page)).toHaveText('Retrying…')
   await expect(page.getByText('Likes unavailable')).toBeVisible()
+  expect(counts.requests()).toBe(before + 1)
 
   release()
   await expect(page.getByText('4 likes')).toBeVisible()
+  expect(counts.requests()).toBe(before + 1)
 })
 
 test('when the count and the like state both fail, one Retry recovers both', async ({ page }) => {
