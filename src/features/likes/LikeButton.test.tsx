@@ -414,3 +414,85 @@ test('loads once, likes once, and switches accounts under StrictMode', async () 
   expect(second.hasLiked).toHaveBeenCalledTimes(1)
   expect(screen.getByText('3 likes')).toBeTruthy()
 })
+
+function retryCountButton() {
+  return screen.getByRole('button', { name: 'Retry like count' }) as HTMLButtonElement
+}
+
+test('a failed count can be retried even when the like state loaded', async () => {
+  const countLikes = vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(5)
+  const { user } = setup({ counter: { countLikes }, store: fakeStore({ hasLiked: vi.fn(async () => true) }) })
+  expect(await screen.findByText('Likes unavailable')).toBeTruthy()
+  await waitFor(() => expect(likeButton().getAttribute('aria-pressed')).toBe('true'))
+  await user.click(retryCountButton())
+  expect(await screen.findByText('5 likes')).toBeTruthy()
+  expect(countLikes).toHaveBeenCalledTimes(2)
+  expect(likeButton().getAttribute('aria-pressed')).toBe('true')
+  expect(likeButton().disabled).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Retry like count' })).toBeNull()
+})
+
+test('signed-out users can retry a failed count', async () => {
+  const countLikes = vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(2)
+  const { user } = setup({ store: null, counter: { countLikes } })
+  await screen.findByText('Likes unavailable')
+  await user.click(retryCountButton())
+  expect(await screen.findByText('2 likes')).toBeTruthy()
+})
+
+test('the count stays unavailable while a retry is in flight and repeated loads do not duplicate it', async () => {
+  const retried = deferred<number>()
+  const countLikes = vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => retried.promise)
+  const { user, rerender } = setup({ counter: { countLikes } })
+  await screen.findByText('Likes unavailable')
+  await user.click(retryCountButton())
+  expect(countLikes).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('Likes unavailable')).toBeTruthy()
+  expect(retryCountButton().disabled).toBe(true)
+  expect(retryCountButton().getAttribute('aria-busy')).toBe('true')
+  // A card mounting for the same paper loads it again while the retry is in flight.
+  rerender({ withCount: true })
+  expect(countLikes).toHaveBeenCalledTimes(2)
+  await act(async () => retried.resolve(4))
+  expect(screen.getAllByText('4 likes')).toHaveLength(2)
+})
+
+test('a retry that fails again re-enables the count retry', async () => {
+  const countLikes = vi.fn(async () => { throw new Error('offline') })
+  const { user } = setup({ counter: { countLikes } })
+  await screen.findByText('Likes unavailable')
+  await user.click(retryCountButton())
+  await waitFor(() => expect(retryCountButton().disabled).toBe(false))
+  expect(countLikes).toHaveBeenCalledTimes(2)
+})
+
+test('retrying the like-state lookup also retries a failed count', async () => {
+  const countLikes = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(1)
+  const hasLiked = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(true)
+  const { user } = setup({ counter: { countLikes }, store: fakeStore({ hasLiked }) })
+  await screen.findByText('Likes unavailable')
+  const alertRetry = await screen.findByRole('button', { name: 'Retry' })
+  // The alert's Retry recovers both, so the count Retry stays hidden while the alert shows.
+  expect(screen.queryByRole('button', { name: 'Retry like count' })).toBeNull()
+  await user.click(alertRetry)
+  await waitFor(() => expect(likeButton().getAttribute('aria-pressed')).toBe('true'))
+  expect(await screen.findByText('1 like')).toBeTruthy()
+  expect(countLikes).toHaveBeenCalledTimes(2)
+  expect(hasLiked).toHaveBeenCalledTimes(2)
+})
+
+test('a later load re-requests a failed count without clicking Retry', async () => {
+  const countLikes = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(7)
+  const { rerender } = setup({ counter: { countLikes } })
+  await screen.findByText('Likes unavailable')
+  // A card for the same paper mounts and loads it again.
+  rerender({ withCount: true })
+  expect(await screen.findAllByText('7 likes')).toHaveLength(2)
+  expect(countLikes).toHaveBeenCalledTimes(2)
+})
