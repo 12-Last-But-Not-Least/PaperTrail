@@ -3,7 +3,8 @@ import type { PaperId } from '../../shared/paper'
 import { constellationLikeCounter } from './constellation'
 import { LikePermissionError, type LikeCounter, type LikeStore } from './service'
 
-type Count = number | 'error'
+/** `retrying` keeps a failed count unavailable while a new request is in flight. */
+type Count = number | 'error' | 'retrying'
 type Liked = boolean | 'error'
 export type WriteFailure = 'like' | 'unlike' | 'permission'
 
@@ -37,6 +38,8 @@ interface LikesValue {
   account: AccountLikes
   load(id: PaperId): void
   retry(id: PaperId): void
+  /** Requests a failed count again. Ignored while a request for the paper is in flight. */
+  retryCount(id: PaperId): void
   /** Restores the previous state and records the failure if the write fails. */
   toggle(id: PaperId): Promise<void>
 }
@@ -83,14 +86,23 @@ export function LikesProvider({
     setAccount((prev) => change(prev.session === owner ? prev : emptyAccount(owner)))
   }, [])
 
+  /** Starts a count request unless one is in flight or has succeeded. Failed requests can start again. */
+  const loadCount = useCallback((id: PaperId) => {
+    if (requestedCounts.current.has(id)) return
+    requestedCounts.current.add(id)
+    setCounts((prev) => (prev[id] === 'error' ? { ...prev, [id]: 'retrying' } : prev))
+    counter.countLikes(id).then(
+      (count) => setCounts((prev) => ({ ...prev, [id]: count })),
+      () => {
+        // Forget the failure so the next load or retry asks again.
+        requestedCounts.current.delete(id)
+        setCounts((prev) => ({ ...prev, [id]: 'error' }))
+      },
+    )
+  }, [counter])
+
   const load = useCallback((id: PaperId) => {
-    if (!requestedCounts.current.has(id)) {
-      requestedCounts.current.add(id)
-      counter.countLikes(id).then(
-        (count) => setCounts((prev) => ({ ...prev, [id]: count })),
-        () => setCounts((prev) => ({ ...prev, [id]: 'error' })),
-      )
-    }
+    loadCount(id)
     const { store, requested } = session
     if (!store || requested.has(id)) return
     requested.add(id)
@@ -105,10 +117,12 @@ export function LikesProvider({
         update(session, (prev) => ({ ...prev, liked: { ...prev.liked, [id]: 'error' } }))
       },
     )
-  }, [counter, session, update])
+  }, [loadCount, session, update])
 
+  /** Retries a failed like-state lookup and a failed count. A loaded like state is kept. */
   const retry = useCallback((id: PaperId) => {
     update(session, (prev) => {
+      if (prev.liked[id] !== 'error') return prev
       const { [id]: _failed, ...liked } = prev.liked
       return { ...prev, liked }
     })
@@ -147,8 +161,8 @@ export function LikesProvider({
   }, [account, session, update])
 
   const value = useMemo(
-    () => ({ authPending, counts, account, load, retry, toggle }),
-    [authPending, counts, account, load, retry, toggle],
+    () => ({ authPending, counts, account, load, retry, retryCount: loadCount, toggle }),
+    [authPending, counts, account, load, retry, loadCount, toggle],
   )
   return <LikesContext.Provider value={value}>{children}</LikesContext.Provider>
 }
@@ -168,7 +182,10 @@ export function usePaperLikes(id: PaperId) {
   if (account.session.store) liked = account.liked[id] ?? 'loading'
   else liked = likes.authPending ? 'restoring' : 'signed-out'
 
-  let count: LikeCountState = likes.counts[id] ?? 'loading'
+  const stored = likes.counts[id]
+  // A retry keeps showing the failure until a new count arrives.
+  const countRetrying = stored === 'retrying'
+  let count: LikeCountState = countRetrying ? 'error' : stored ?? 'loading'
   if (typeof count === 'number' && typeof liked === 'boolean') {
     // The public count comes from an index. Apply this session's change on top of it,
     // and count the account's own like even if the index has not caught up.
@@ -177,11 +194,13 @@ export function usePaperLikes(id: PaperId) {
 
   return {
     count,
+    countRetrying,
     liked,
     pending: account.pending.has(id),
     failure: account.failed[id],
     toggle: () => { void likes.toggle(id) },
     retry: () => likes.retry(id),
+    retryCount: () => likes.retryCount(id),
   }
 }
 
