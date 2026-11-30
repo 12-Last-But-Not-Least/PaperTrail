@@ -17,14 +17,23 @@ interface Session {
   store: LikeStore | null
   /** Papers whose like state has been requested. */
   requested: Set<PaperId>
+  /** Papers whose like state has loaded. */
+  loaded: Set<PaperId>
   /** Papers with a write in progress. Blocks repeated clicks before the pending state renders. */
   writes: Set<PaperId>
+  /** How many writes have started for each paper, to tell whether one overlapped a count request. */
+  started: Map<PaperId, number>
+  /** Papers whose count should be requested again when their write settles. */
+  recount: Set<PaperId>
 }
 
 /** The active session's likes. */
 interface AccountLikes {
   session: Session
-  /** Whether each paper was liked when it was loaded. The public count is assumed to include these likes. */
+  /**
+   * Whether the public count includes each paper's like from this account: the like state when it was loaded,
+   * or what the index reported alongside the latest count.
+   */
   initial: Partial<Record<PaperId, boolean>>
   liked: Partial<Record<PaperId, Liked>>
   pending: ReadonlySet<PaperId>
@@ -47,7 +56,7 @@ interface LikesValue {
 const LikesContext = createContext<LikesValue | null>(null)
 
 function newSession(store: LikeStore | null): Session {
-  return { store, requested: new Set(), writes: new Set() }
+  return { store, requested: new Set(), loaded: new Set(), writes: new Set(), started: new Map(), recount: new Set() }
 }
 
 function emptyAccount(session: Session): AccountLikes {
@@ -87,37 +96,75 @@ export function LikesProvider({
   }, [])
 
   /** Starts a count request unless one is in flight or has succeeded. Failed requests can start again. */
-  const loadCount = useCallback((id: PaperId) => {
+  const loadCount = useCallback(function loadCount(id: PaperId, owner: Session) {
     if (requestedCounts.current.has(id)) return
     requestedCounts.current.add(id)
     setCounts((prev) => (prev[id] === 'error' ? { ...prev, [id]: 'retrying' } : prev))
-    counter.countLikes(id).then(
-      (count) => setCounts((prev) => ({ ...prev, [id]: count })),
+    // Once the account's like state is known, a new count may already include a like or unlike made since.
+    // Ask the index so the session's change is applied only when the count is missing it. The answer and the
+    // count are separate snapshots, so the count is bracketed by two answers. If they differ, or a write
+    // overlaps them, ask again once things settle and keep the previous count until then.
+    const did = owner.store?.did
+    const check = did && owner.loaded.has(id) && counter.includesLike
+      ? () => counter.includesLike!(id, did).catch(() => undefined)
+      : null
+    const writesBefore = owner.started.get(id) ?? 0
+    const writing = owner.writes.has(id)
+    const overlapped = () => writing || owner.writes.has(id) || (owner.started.get(id) ?? 0) !== writesBefore
+    const request = async () => {
+      const before = check && !writing ? await check() : undefined
+      const count = await counter.countLikes(id)
+      const after = before !== undefined && check ? await check() : undefined
+      // A failed check leaves the baseline alone instead of asking again.
+      const changed = before !== undefined && after !== undefined && before !== after
+      return { count, includes: changed ? undefined : after, changed }
+    }
+    request().then(
+      ({ count, includes, changed }) => {
+        const stale = activeSession.current !== owner
+        if (stale || (check && (changed || overlapped()))) {
+          if (!stale && owner.writes.has(id)) owner.recount.add(id)
+          else {
+            requestedCounts.current.delete(id)
+            loadCount(id, activeSession.current)
+          }
+          return
+        }
+        if (includes !== undefined) {
+          update(owner, (prev) => ({ ...prev, initial: { ...prev.initial, [id]: includes } }))
+        }
+        setCounts((prev) => ({ ...prev, [id]: count }))
+      },
       () => {
         // Forget the failure so the next load or retry asks again.
         requestedCounts.current.delete(id)
         setCounts((prev) => ({ ...prev, [id]: 'error' }))
       },
     )
-  }, [counter])
+  }, [counter, update])
 
   const load = useCallback((id: PaperId) => {
-    loadCount(id)
-    const { store, requested } = session
+    loadCount(id, session)
+    const { store, requested, loaded } = session
     if (!store || requested.has(id)) return
     requested.add(id)
     store.hasLiked(id).then(
-      (value) => update(session, (prev) => ({
-        ...prev,
-        initial: { ...prev.initial, [id]: value },
-        liked: { ...prev.liked, [id]: value },
-      })),
+      (value) => {
+        loaded.add(id)
+        update(session, (prev) => ({
+          ...prev,
+          initial: { ...prev.initial, [id]: value },
+          liked: { ...prev.liked, [id]: value },
+        }))
+      },
       () => {
         requested.delete(id)
         update(session, (prev) => ({ ...prev, liked: { ...prev.liked, [id]: 'error' } }))
       },
     )
   }, [loadCount, session, update])
+
+  const retryCount = useCallback((id: PaperId) => loadCount(id, session), [loadCount, session])
 
   /** Retries a failed like-state lookup and a failed count. A loaded like state is kept. */
   const retry = useCallback((id: PaperId) => {
@@ -130,7 +177,7 @@ export function LikesProvider({
   }, [session, update, load])
 
   const toggle = useCallback(async (id: PaperId) => {
-    const { store, writes } = session
+    const { store, writes, started } = session
     const current = account.liked[id]
     if (!store || typeof current !== 'boolean' || writes.has(id)) return
 
@@ -149,6 +196,7 @@ export function LikesProvider({
     }
 
     writes.add(id)
+    started.set(id, (started.get(id) ?? 0) + 1)
     settle(!current, true)
     try {
       await (current ? store.unlike(id) : store.like(id))
@@ -157,12 +205,16 @@ export function LikesProvider({
       settle(current, false, error instanceof LikePermissionError ? 'permission' : current ? 'unlike' : 'like')
     } finally {
       writes.delete(id)
+      if (session.recount.delete(id)) {
+        requestedCounts.current.delete(id)
+        loadCount(id, activeSession.current)
+      }
     }
-  }, [account, session, update])
+  }, [account, session, update, loadCount])
 
   const value = useMemo(
-    () => ({ authPending, counts, account, load, retry, retryCount: loadCount, toggle }),
-    [authPending, counts, account, load, retry, loadCount, toggle],
+    () => ({ authPending, counts, account, load, retry, retryCount, toggle }),
+    [authPending, counts, account, load, retry, retryCount, toggle],
   )
   return <LikesContext.Provider value={value}>{children}</LikesContext.Provider>
 }

@@ -79,6 +79,8 @@ async function mockCounts(page: Page, total: number, { hold }: { hold?: Promise<
   let available = false
   let requests = 0
   await page.route(CONSTELLATION, async (route) => {
+    // The account's like is never in the index here; only count requests are tallied.
+    if (new URL(route.request().url()).pathname.endsWith('.getBacklinks')) return json(route, { total: 0, records: [] })
     requests += 1
     if (!available) return json(route, { error: 'unavailable' }, 500)
     await hold
