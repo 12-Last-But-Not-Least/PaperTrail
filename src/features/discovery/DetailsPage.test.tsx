@@ -9,6 +9,8 @@ import type { PaperService } from './service'
 // Reader behavior is covered by DetailsPage.reader.test.tsx and reader tests.
 vi.mock('../reader/PdfReader', () => ({ PdfReader: () => null }))
 
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ identity: null, pending: null }) }))
+
 afterEach(cleanup)
 
 function setup(getPaperById: PaperService['getPaperById']) {
@@ -68,4 +70,5 @@ test('shows likes for the loaded paper', async () => {
   setup(vi.fn(async () => makePaper()))
   expect(await screen.findByText('5 likes')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Sign in to bookmark this paper' })).toBeTruthy()
 })

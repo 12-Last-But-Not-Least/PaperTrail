@@ -1,6 +1,6 @@
 # PaperTrail Architecture
 
-This document outlines the proposed architecture for PaperTrail's initial MVP. The design focuses on keeping the application simple and using existing services for authentication, data storage, and paper discovery.
+This document outlines our proposed architecture for PaperTrail, starting with the initial MVP and the features we plan to add in later sprints. We aim to keep the application simple and use existing services for authentication, data storage, and paper discovery.
 
 ## Initial MVP Setup & Tech Stack
 
@@ -22,7 +22,7 @@ The proposed workflow is:
 
 1. A user logs in with AT Protocol OAuth.
 2. The React frontend communicates with the user's PDS using authorized requests.
-3. Saved-paper records are written to the user's repository.
+3. Likes and published-paper records are written to the user's repository; published records reference uploaded PDF blobs. Bookmarks remain browser-local and are keyed by DID.
 4. Paper searches use OpenAlex.
 5. Paper metadata is shown in the frontend.
 6. Like count comes from Constellation, which indexes `app.papertrail.like` records from firehose.
@@ -45,20 +45,34 @@ flowchart TD
 ## AT Protocol Login and Records
 
 - **OAuth:** `@atproto/oauth-client-browser` handles sign-in with AT Protocol identities, session restoration, and sign-out. React features read the active identity through `useAuth()`. See [Authentication](authentication.md) for local setup, deployment, and the handoff to other features.
-- **PDS:** Public PaperTrail records would be stored in users' AT Protocol repositories.
-- **Lexicons:** PaperTrail would define its own record schemas for app-specific data.
+- **PDS:** Likes and published papers use public records in users' repositories. A thin repository client provides create/get/list/put/delete for later features.
+- **Lexicons:** Published papers have a checked-in custom schema; the collection's formal namespace authority and schema publication remain unconfirmed. See [Publishing](publishing.md) for metadata, PDF storage and retry contracts.
 
 ## Paper Metadata
 
-PaperTrail will use OpenAlex to retrieve research paper information. This allows us to support paper discovery without building and maintaining our own database of research paper metadata.
+Browse/Search retrieves OpenAlex metadata. Uploaded-paper details retrieve metadata from the publishing account's PDS. Both use common `PaperMetadata` fields, with source-specific identifiers: short OpenAlex work IDs for `/papers/:paperId`, and DID plus record key for `/publications/:repoDid/:rkey`. Known-record retrieval does not provide global cross-user discovery, which belongs to #30.
 
 ## Data Storage
 
 The proposed design uses two storage mechanisms.
 
-- AT Protocol Repositories: public PaperTrail records will be stored in users' PDS repositories rather than in a centralized application database.
+- AT Protocol Repositories: public likes and paper records are stored in the owner's PDS. PDF blobs are stored alongside the repository and referenced by paper records.
 
-- Browser Storage: for information users do not want to share publicly, we can use browser-side storage such as localStorage or IndexedDB.
+- Browser Storage: bookmarks currently use localStorage, isolated by account DID. #34 covers public PDS bookmarks and consent for any migration of local entries.
+
+## PDS Integration
+
+Publishing (#37) stores public paper records and PDF blobs in the owner's PDS. Its reusable repository operations are available to later features; see [Publishing](publishing.md) for the implemented interfaces and PDF retrieval limits.
+
+Shared bookmarks (#34) and Reading Room posts (#31) remain planned integrations. They can build on the repository client while retaining their own record schemas and permission requirements. Existing private bookmarks stay in browser storage and are not migrated automatically.
+
+## Cross-User Record Discovery
+
+Since each user's public records are stored in their own PDS, we also need a way to find records from different users.
+
+This is especially important for Reading Rooms. When users open a paper's Reading Room, they should be able to see posts and replies from other researchers discussing the same paper.
+
+We plan to investigate how to retrieve these records across users and whether an indexing service is needed. The exact approach has not been decided yet.
 
 ## Backend Considerations
 
@@ -71,3 +85,6 @@ This approach helps us:
 - Use AT Protocol infrastructure for user-owned records.
 - Focus on implementing the application's core functionality within the project timeline.
 
+As we add features like Reading Rooms and cross-user record discovery, we may need additional services to find and retrieve public records across different users' PDS repositories. We will first look into existing AT Protocol services before deciding whether a separate backend or indexing service is necessary.
+
+For other planned features, such as sharing papers to Bluesky and direct messaging, we plan to investigate the available APIs and how they can work with our existing authentication setup.
