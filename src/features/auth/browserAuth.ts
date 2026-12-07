@@ -9,8 +9,8 @@ export const browserAuth = createAuthService(
     const { protocol, hostname, origin, port } = window.location
     const loopback = protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(hostname)
     const clientId = loopback
-      ? `${buildLoopbackClientId({ hostname, port, pathname: '/' })}&scope=${encodeURIComponent(OAUTH_SCOPE)}`
-      : new URL('/client-metadata.json', origin).href
+      ? `${buildLoopbackClientId({ hostname, port, pathname: import.meta.env.BASE_URL })}&scope=${encodeURIComponent(OAUTH_SCOPE)}`
+      : new URL(import.meta.env.BASE_URL + 'client-metadata.json', origin).href
 
     return BrowserOAuthClient.load({
       clientId,

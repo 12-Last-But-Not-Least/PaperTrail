@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useHref, useParams } from 'react-router'
 import type { PublicationRef } from '../../shared/paper'
 import { PdfReader } from '../reader/PdfReader'
 import { SharePaper } from '../sharing/SharePaper'
@@ -30,6 +30,7 @@ function PublicationDetails({ repoDid, rkey, service }: { repoDid: string; rkey:
     return () => controller.abort()
   }, [repoDid, rkey, service, retry])
   const metadata = publication?.metadata
+  const publicationHref = useHref(publication ? publicationPath(publication.ref) : '/')
   return <section className="publishing">
     <h1>{metadata?.title ?? 'Publication details'}</h1>
     {loading && <p role="status">Loading publication…</p>}
@@ -45,7 +46,7 @@ function PublicationDetails({ repoDid, rkey, service }: { repoDid: string; rkey:
       {metadata.doi && <p>DOI: {metadata.doi}</p>}
       {metadata.url && <p><a href={metadata.url} target="_blank" rel="noopener noreferrer">Visit paper page</a></p>}
       <SharePaper key={publication.uri} title={metadata.title} url={paperLink(metadata.url, metadata.doi,
-        window.location.protocol === 'https:' ? new URL(publicationPath(publication.ref), window.location.origin).href : 'https://pdsls.dev/' + publication.uri)} />
+        window.location.protocol === 'https:' ? new URL(publicationHref, window.location.href).href : 'https://pdsls.dev/' + publication.uri)} />
       <h2>PDF</h2><p>PDF · {publication.pdf.blob.size.toLocaleString()} bytes</p>
       <PublicationPdf publication={publication} service={service} />
     </>}

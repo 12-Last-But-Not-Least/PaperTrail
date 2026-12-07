@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
+import { BrowserRouter, HashRouter } from 'react-router'
 import { App } from './App'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { AccountBookmarksProvider } from './features/bookmarks/AccountBookmarksProvider'
@@ -13,9 +13,11 @@ if (window.location.protocol === 'http:' && window.location.hostname === 'localh
   loopbackUrl.hostname = '127.0.0.1'
   window.location.replace(loopbackUrl)
 } else {
+  // Static project sites serve the same entry document for every hash route.
+  const Router = import.meta.env.BASE_URL === '/' ? BrowserRouter : HashRouter
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <BrowserRouter>
+      <Router>
         <AuthProvider>
           <AccountBookmarksProvider>
             <AccountLikesProvider>
@@ -23,7 +25,7 @@ if (window.location.protocol === 'http:' && window.location.hostname === 'localh
             </AccountLikesProvider>
           </AccountBookmarksProvider>
         </AuthProvider>
-      </BrowserRouter>
+      </Router>
     </StrictMode>,
   )
 }
