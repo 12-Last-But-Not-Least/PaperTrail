@@ -717,3 +717,26 @@ test('a count held back for a pending like is requested again when the account s
   expect(await screen.findByText('4 likes')).toBeTruthy()
   expect(countLikes).toHaveBeenCalledTimes(3)
 })
+
+test('a like made after an unchecked retried count was requested is not counted twice', async () => {
+  const count = deferred<number>()
+  const countLikes = vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => count.promise)
+    .mockResolvedValue(4)
+  const includesLike = vi.fn(async () => true)
+  const hasLiked = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(false)
+  const store = { ...fakeStore({ hasLiked }), did: 'did:plc:reader' }
+  const { user } = setup({ counter: { countLikes, includesLike }, store })
+  await screen.findByText('Likes unavailable')
+
+  // Both lookups failed, so the retried count starts before the like state is known.
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(likeButton().disabled).toBe(false))
+  await user.click(likeButton())
+  await waitFor(() => expect(likeButton().disabled).toBe(false))
+  // The count already includes the like.
+  await act(async () => count.resolve(4))
+  expect(await screen.findByText('4 likes')).toBeTruthy()
+  expect(screen.queryByText('5 likes')).toBeNull()
+})

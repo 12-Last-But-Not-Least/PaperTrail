@@ -121,7 +121,8 @@ export function LikesProvider({
     request().then(
       ({ count, includes, changed }) => {
         const stale = activeSession.current !== owner
-        if (stale || (check && (changed || overlapped()))) {
+        // A write that started after an unchecked request may already be in its count, so ask again too.
+        if (stale || changed || (did && counter.includesLike && overlapped())) {
           if (!stale && owner.writes.has(id)) owner.recount.add(id)
           else {
             requestedCounts.current.delete(id)
