@@ -697,3 +697,23 @@ test('a count retried after switching accounts checks the new account', async ()
   expect(includesLike).toHaveBeenCalledWith('W123', 'did:plc:second')
   expect(includesLike).not.toHaveBeenCalledWith('W123', 'did:plc:first')
 })
+
+test('a count held back for a pending like is requested again when the account signs out', async () => {
+  const write = deferred()
+  const countLikes = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(4)
+  const includesLike = vi.fn(async () => false)
+  const store = { ...fakeStore({ like: vi.fn(() => write.promise) }), did: 'did:plc:reader' }
+  const { user, rerender } = setup({ counter: { countLikes, includesLike }, store })
+  await screen.findByText('Likes unavailable')
+  await waitFor(() => expect(likeButton().disabled).toBe(false))
+
+  await user.click(likeButton())
+  await user.click(retryCountButton())
+  await act(async () => {})
+  expect(screen.getByText('Likes unavailable')).toBeTruthy()
+
+  // The old account's like never settles, but the signed-out page still gets the public count.
+  rerender({ counter: { countLikes, includesLike }, store: null })
+  expect(await screen.findByText('4 likes')).toBeTruthy()
+  expect(countLikes).toHaveBeenCalledTimes(3)
+})

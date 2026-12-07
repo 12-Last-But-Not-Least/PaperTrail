@@ -86,7 +86,6 @@ export function LikesProvider({
   const [savedAccount, setAccount] = useState(() => emptyAccount(session))
   const requestedCounts = useRef(new Set<PaperId>())
   const activeSession = useRef(session)
-  useEffect(() => { activeSession.current = session }, [session])
 
   const account = savedAccount.session === session ? savedAccount : emptyAccount(session)
 
@@ -142,6 +141,18 @@ export function LikesProvider({
       },
     )
   }, [counter, update])
+
+  // Counts held back for an earlier session's write are requested again now, rather than when that write settles.
+  useEffect(() => {
+    const previous = activeSession.current
+    activeSession.current = session
+    if (previous === session) return
+    for (const id of previous.recount) {
+      requestedCounts.current.delete(id)
+      loadCount(id, session)
+    }
+    previous.recount.clear()
+  }, [session, loadCount])
 
   const load = useCallback((id: PaperId) => {
     loadCount(id, session)
