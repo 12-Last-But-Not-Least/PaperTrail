@@ -17,6 +17,13 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+function hasCallbackFragment() {
+  const hash = window.location.hash
+  if (!hash || hash.startsWith('#/')) return false
+  const params = new URLSearchParams(hash.slice(1))
+  return params.has('state') && (params.has('code') || params.has('error'))
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [identity, setIdentity] = useState<Identity | null>(null)
   const [pending, setPending] = useState<AuthOperation | null>('restore')
@@ -29,7 +36,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void browserAuth.restoreSession().then(
       (restored) => { if (mounted) setIdentity(restored) },
-      () => { if (mounted) setError('Could not complete sign-in or restore your session. Try signing in again.') },
+      () => {
+        if (!mounted) return
+        // Client setup can fail before the SDK removes the callback fragment.
+        if (hasCallbackFragment()) {
+          window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+        }
+        setError('Could not complete sign-in or restore your session. Try signing in again.')
+      },
     ).finally(() => {
       if (mounted) setPending(null)
     })
@@ -66,6 +80,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setPending(null)
     }
+  }
+
+  // Let the SDK consume the OAuth fragment before HashRouter reads an initial route.
+  if (pending === 'restore' && hasCallbackFragment()) {
+    return <main><p role="status">Completing sign-in…</p></main>
   }
 
   return (
