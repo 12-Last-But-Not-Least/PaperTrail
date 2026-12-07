@@ -17,15 +17,15 @@ if (window.location.protocol === 'http:' && window.location.hostname === 'localh
   const Router = import.meta.env.BASE_URL === '/' ? BrowserRouter : HashRouter
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Router>
-        <AuthProvider>
+      <AuthProvider>
+        <Router>
           <AccountBookmarksProvider>
             <AccountLikesProvider>
               <App />
             </AccountLikesProvider>
           </AccountBookmarksProvider>
-        </AuthProvider>
-      </Router>
+        </Router>
+      </AuthProvider>
     </StrictMode>,
   )
 }
