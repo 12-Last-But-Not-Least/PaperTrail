@@ -3,7 +3,10 @@ import { Link, NavLink, Outlet } from 'react-router'
 export function Layout() {
   return (
     <>
-      <a className="skip-link" href="#content">Skip to content</a>
+      <a className="skip-link" href="#content" onClick={event => {
+        event.preventDefault()
+        document.getElementById('content')?.focus()
+      }}>Skip to content</a>
       <header>
         <div className="bar">
           <Link className="wordmark" to="/">PaperTrail</Link>
