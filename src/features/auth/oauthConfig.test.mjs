@@ -8,6 +8,13 @@ test('deployment metadata requests the same narrow scopes as local sign-in', () 
   assert.equal(data.client_id, 'https://papertrail.example.com/client-metadata.json')
   assert.deepEqual(data.redirect_uris, ['https://papertrail.example.com/'])
 })
-test('refuses non-HTTPS origins and URLs containing paths, credentials or queries', () => {
+test('project site keeps metadata and OAuth callbacks in its deployment directory', () => {
+  const site = 'https://team.example/PaperTrail/'
+  const data = createClientMetadata(site)
+  assert.equal(data.client_id, site + 'client-metadata.json')
+  assert.equal(data.client_uri, site)
+  assert.deepEqual(data.redirect_uris, [site])
+})
+test('refuses non-HTTPS origins and URLs containing file paths, credentials or queries', () => {
   for (const origin of ['http://papertrail.example.com', 'https://user:pass@example.com', 'https://example.com/app', 'https://example.com?x=1']) assert.throws(() => createClientMetadata(origin))
 })
